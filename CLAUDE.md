@@ -134,7 +134,9 @@ El saldo entre ambos NO se guarda: se calcula desde movimientos + repartos + liq
   (`plan_cuotas_id`) el día que toca, vía `anotar_cuotas_vencidas` (idempotente, FOR UPDATE). Cancelar = deja de
   anotar (conserva lo anotado); Deshacer (`dcuotas:`) = borra plan + cuotas (ON DELETE CASCADE). Fijos (tabla
   `recurrentes`, ahora con tipo/usuario_id): el día del mes que toca se PROPONE con Confirmar/Corregir/Cancelar
-  (nunca se anotan solos); parten desde su creación. Todo corre en `avisos_diarios` a las 9:00.
+  (nunca se anotan solos); parten desde su creación. Si al crearlo el día de este mes ya pasó (o es hoy), el
+  mensaje trae "📝 Anotar el de este mes" (`fijomes:`), que propone ese mes con la misma clave de `envios_programados`
+  que el aviso de las 9:00 (no se duplica). Todo corre en `avisos_diarios` a las 9:00.
   Apple Pay y los correos no traen las cuotas: se dicen al Corregir la propuesta o después con editar_movimiento
   (`cambios.cuotas`: borra el gasto y crea el plan). `origenes_similares` cuenta también los planes (monto_total),
   así el correo del mismo monto no se duplica.
@@ -145,6 +147,9 @@ El saldo entre ambos NO se guarda: se calcula desde movimientos + repartos + liq
   al tiro con botón Deshacer.
 - Avisos a la pareja por privado cuando hay gastos compartidos, pagos, aportes a metas o recordatorios
   para ambos. En grupos no se avisa (los dos ven el chat) y el bot no responde a conversación normal.
+- Visto bueno en gastos compartidos (opción A): el gasto cuenta apenas lo confirma quien pagó; la pareja recibe el
+  aviso con 👍 OK / 🤔 No calza (`vb:ok|no:{pagador_id}`; en el grupo los botones van en el mismo mensaje confirmado).
+  "No calza" le avisa por privado a quien pagó para que lo corrija; no se borra ni se guarda nada.
 - Lo ahorrado en metas se calcula sumando `aportes_meta`; no se guarda.
 - `bot/consultas.py`: preguntas en lenguaje natural (Claude elige filtros, SQL calcula en
   `core/reportes.consultar`), foto de boleta (visión) y envíos programados: aviso de tareas a las 9:00 y

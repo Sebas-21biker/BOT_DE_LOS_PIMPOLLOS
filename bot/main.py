@@ -358,6 +358,8 @@ def _crear_app() -> Application:
     app.add_handler(CallbackQueryHandler(plata.botones_propuesta, pattern=r"^(conf|corr|canc):[0-9a-f]+$"))
     app.add_handler(CallbackQueryHandler(plata.deshacer, pattern=r"^(deshacer|dpago|dcuotas):[\d,]+$"))
     app.add_handler(CallbackQueryHandler(compromisos.cb_compromiso, pattern=r"^comp:(tarjeta|fijo|cancelar):\d+$"))
+    app.add_handler(CallbackQueryHandler(compromisos.cb_fijo_mes, pattern=r"^fijomes:\d+$"))
+    app.add_handler(CallbackQueryHandler(plata.cb_visto_bueno, pattern=r"^vb:(ok|no):\d+$"))
     app.add_handler(CallbackQueryHandler(hogar.cb_meta, pattern=r"^meta:"))
     app.add_handler(CallbackQueryHandler(hogar.cb_lista, pattern=r"^lista:"))
     app.add_handler(CallbackQueryHandler(hogar.cb_panorama, pattern=r"^pan:"))

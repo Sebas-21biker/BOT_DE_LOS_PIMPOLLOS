@@ -57,21 +57,57 @@ async def _guardar_tarjetas(update: Update, usuario: dict, items: list[dict]) ->
 
 async def _guardar_fijos(update: Update, usuario: dict, items: list[dict], mensaje: str) -> None:
     hoy = finanzas.hoy()
-    lineas, filas = [], []
+    lineas, filas, hay_pasados = [], [], False
     for f in items:
         fijo_id = await asyncio.to_thread(compromisos.crear_fijo, usuario["id"], f, mensaje)
-        primero = compromisos.proximo_fijo({"dia_del_mes": f["dia_del_mes"]}, hoy)
+        nombre = f["descripcion"] or f["categoria"]
+        este_mes = compromisos.fijo_ya_paso_este_mes(f["dia_del_mes"], hoy)
         signo = "💰" if f["tipo"] == "ingreso" else "💸"
         compartido = " · a medias" if f["porcentaje_pagador"] == 50 else (
             f" · compartido ({comun.porcentaje(f['porcentaje_pagador'])} tú)" if f["porcentaje_pagador"] is not None else "")
-        lineas.append(f"{signo} <b>{escape(f['descripcion'] or f['categoria'])}</b>: "
+        if este_mes:
+            siguiente = compromisos.sumar_meses(hoy, 1, f["dia_del_mes"])
+            cuando = f"el próximo: {formatear_fecha(siguiente)}. El de este mes ya pasó: ¿lo anoto? 👇"
+            hay_pasados = True
+            filas.append([boton(f"📝 Anotar el de {MESES_CORTOS[hoy.month - 1]} ({nombre[:20]})",
+                                f"fijomes:{fijo_id}")])
+        else:
+            cuando = f"parto el {formatear_fecha(compromisos.proximo_fijo({'dia_del_mes': f['dia_del_mes']}, hoy))}"
+        lineas.append(f"{signo} <b>{escape(nombre)}</b>: "
                       f"{formatear_monto(f['monto'], f['moneda'])} el {f['dia_del_mes']} de cada mes{compartido} "
-                      f"(parto el {formatear_fecha(primero)})")
-        filas.append([boton(f"↩️ Deshacer {(f['descripcion'] or f['categoria'])[:25]}", f"comp:fijo:{fijo_id}")])
+                      f"({cuando})")
+        filas.append([boton(f"↩️ Deshacer {nombre[:25]}", f"comp:fijo:{fijo_id}")])
     await update.effective_message.reply_text(
         "📌 <b>Fijo anotado</b>\n" + "\n".join(lineas)
-        + "\n\nEse día te pregunto si lo anoto: un toque y listo. Si fue otro monto, tocas Corregir 😉",
+        + "\n\nEse día te pregunto si lo anoto: un toque y listo. Si fue otro monto, tocas Corregir 😉"
+        + ("\n<i>Ojo: un fijo no anota nada solo; si este mes ya lo pagaste, toca 📝.</i>" if hay_pasados else ""),
         parse_mode="HTML", reply_markup=teclado(*filas))
+
+
+async def cb_fijo_mes(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """fijomes:id → propone (Confirmar / Corregir / Cancelar) el fijo de este mes, cuyo día ya pasó al crearlo."""
+    query = update.callback_query
+    usuario = await comun.usuario_de_boton(query)
+    if usuario is None:
+        return
+    fijo_id = int(query.data.split(":")[1])
+    fijo = next((f for f in await asyncio.to_thread(compromisos.fijos, usuario["id"]) if f["id"] == fijo_id), None)
+    if fijo is None:
+        await query.answer("Ese fijo ya no existe o no es tuyo 🤷", show_alert=True)
+        return
+    fecha = compromisos.fijo_ya_paso_este_mes(fijo["dia_del_mes"], finanzas.hoy())
+    # Misma clave que los avisos de las 9:00: si ya se propuso (o se propone ahora), no se repite.
+    if fecha is None or not await asyncio.to_thread(hogar.reservar_envio, f"fijo-{fijo_id}-{fecha:%Y-%m}"):
+        await query.answer("Ese ya te lo propuse 😉", show_alert=True)
+    else:
+        await query.answer()
+        await plata.enviar_propuesta(
+            context.bot, context.bot_data, query.message.chat_id, query.from_user.id, usuario,
+            _datos_fijo(fijo, fecha), f"📌 fijo: {fijo['descripcion']}", False,
+            encabezado=f"📌 <b>{escape(fijo['descripcion'])}</b> de este mes. ¿Lo anoto así? 👇")
+    filas = [fila for fila in query.message.reply_markup.inline_keyboard
+             if not any(b.callback_data == query.data for b in fila)]
+    await query.edit_message_reply_markup(reply_markup=teclado(*filas))
 
 
 # ---------- ver ----------

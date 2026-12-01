@@ -124,3 +124,28 @@ def test_el_fijo_se_propone_como_una_interpretacion_corregible():
     assert mov["fecha"] == date(2026, 12, 5) and mov["porcentaje_pagador"] == D(50) and mov["cuotas"] == 1
     crudo = json.loads(datos["crudo"])["movimientos"][0]   # lo que recibe la IA si tocan Corregir
     assert crudo["monto"] == 450000.0 and crudo["compartido"] is True and crudo["fecha"] == "2026-12-05"
+
+
+# ---------- fijo creado con el día de este mes ya pasado ----------
+
+def test_fijo_ya_paso_este_mes():
+    hoy = date(2026, 11, 30)
+    assert c.fijo_ya_paso_este_mes(5, hoy) == date(2026, 11, 5)     # gimnasio el 5: se ofrece anotar el de nov
+    assert c.fijo_ya_paso_este_mes(30, hoy) == date(2026, 11, 30)   # hoy mismo también (los avisos de las 9 ya pasaron)
+    assert c.fijo_ya_paso_este_mes(31, hoy) == date(2026, 11, 30)   # el 31 en un mes de 30 días = el último
+    assert c.fijo_ya_paso_este_mes(15, date(2026, 11, 10)) is None  # todavía no llega: lo propone el aviso del día
+
+
+# ---------- visto bueno de la pareja ----------
+
+def test_visto_bueno_botones_y_detalle():
+    import re
+    from bot import plata
+    fila = plata.fila_visto_bueno(7)
+    datos = [b.callback_data for b in fila]
+    assert datos == ["vb:ok:7", "vb:no:7"]
+    assert all(re.fullmatch(r"vb:(ok|no):\d+", d) and len(d) <= 64 for d in datos)
+    aviso = ("🔔 Ricardo anotó un gasto compartido:\n• Gimnasio: $40.000 → te toca $20.000\n\n"
+             "Ricardo te debe $5.000\n\n¿Te calza?")
+    assert plata.detalle_aviso(aviso) == "• Gimnasio: $40.000 → te toca $20.000"
+    assert plata.detalle_aviso("✅ ¡Listo, anotado!\n\n💸 Gimnasio $40.000") == "💸 Gimnasio $40.000"

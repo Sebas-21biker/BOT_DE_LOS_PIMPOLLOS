@@ -54,7 +54,7 @@ async def usuario_de_boton(query: CallbackQuery) -> dict | None:
     return usuario
 
 
-async def avisar_pareja(bot: Bot, update: Update, usuario: dict, texto: str) -> None:
+async def avisar_pareja(bot: Bot, update: Update, usuario: dict, texto: str, reply_markup=None) -> None:
     """Manda un aviso privado a la pareja. En grupos no hace falta: los dos ven el chat."""
     if es_grupo(update):
         return
@@ -62,7 +62,7 @@ async def avisar_pareja(bot: Bot, update: Update, usuario: dict, texto: str) -> 
     if pareja is None:
         return
     try:
-        await bot.send_message(pareja["telegram_id"], texto, parse_mode="HTML")
+        await bot.send_message(pareja["telegram_id"], texto, parse_mode="HTML", reply_markup=reply_markup)
     except TelegramError:
         log.warning("No pude avisarle a %s (¿no ha iniciado el bot?)", pareja["nombre"])
 

@@ -1,15 +1,19 @@
 """Gastos, ingresos, pagos entre la pareja y saldos."""
 
+import logging
 import secrets
 from html import escape
 
-from telegram import Update
+from telegram import InlineKeyboardMarkup, Update
+from telegram.error import TelegramError
 from telegram.ext import ContextTypes
 
 from bot import comun
 from bot.comun import boton, primer_nombre, teclado
 from core import compromisos, finanzas, parser
 from core.finanzas import formatear_clp
+
+log = logging.getLogger(__name__)
 
 # Propuestas interpretadas por la IA que esperan Confirmar / Corregir / Cancelar.
 # Se guardan en bot_data (no en user_data) para que en un grupo solo quien escribió pueda confirmar.
@@ -86,7 +90,8 @@ async def botones_propuesta(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         await query.edit_message_reply_markup(reply_markup=None)
         return
     if query.from_user.id != pendiente["dueno"]:
-        await query.answer("Solo quien lo escribió puede confirmarlo 😉", show_alert=True)
+        await query.answer("Lo confirma quien lo escribió. Si es compartido, al confirmarlo te aparece "
+                           "👍 OK / 🤔 No calza para que des tu visto bueno 😉", show_alert=True)
         return
 
     if accion == "canc":
@@ -128,9 +133,11 @@ async def botones_propuesta(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         await query.answer("Guardado")
         botones = ([boton("↩️ Deshacer", "deshacer:" + ",".join(map(str, ids)))] if ids else []) + (
             [boton("↩️ Deshacer cuotas", "dcuotas:" + ",".join(map(str, planes)))] if planes else [])
-        await query.edit_message_text(f"✅ ¡Listo, anotado!\n\n{cuerpo}", parse_mode="HTML",
-                                      reply_markup=teclado(botones))
         compartidos = [m for m in pendiente["items"] if m["porcentaje_pagador"] is not None and not m["es_prueba"]]
+        # En el grupo la pareja ve el mismo mensaje: ahí mismo da su visto bueno.
+        vb = fila_visto_bueno(usuario["id"]) if compartidos and pareja and comun.es_grupo(update) else []
+        await query.edit_message_text(f"✅ ¡Listo, anotado!\n\n{cuerpo}", parse_mode="HTML",
+                                      reply_markup=teclado(botones, vb))
         if compartidos:
             await _avisar_compartidos(context, update, usuario, compartidos)
     else:
@@ -331,8 +338,60 @@ async def _avisar_compartidos(context, update: Update, usuario: dict, movimiento
             continue
         lineas.append(f"• {escape(m['descripcion'] or m['categoria'])}: {comun.formatear_monto(m['monto'], m['moneda'])} "
                       f"→ te toca {formatear_clp(tu_parte)}")
-    lineas += ["", comun.texto_saldo()]
-    await comun.avisar_pareja(context.bot, update, usuario, "\n".join(lineas))
+    lineas += ["", comun.texto_saldo(), "", "<i>¿Te calza? Si no, toca 🤔 y le aviso para que lo revise.</i>"]
+    await comun.avisar_pareja(context.bot, update, usuario, "\n".join(lineas),
+                              reply_markup=teclado(fila_visto_bueno(usuario["id"])))
+
+
+# ---------- visto bueno de la pareja en gastos compartidos ----------
+# El gasto cuenta apenas lo confirma quien pagó; la pareja puede dar el OK o decir que no le calza (y se avisa).
+
+def fila_visto_bueno(pagador_id: int) -> list:
+    return [boton("👍 OK", f"vb:ok:{pagador_id}"), boton("🤔 No calza", f"vb:no:{pagador_id}")]
+
+
+def detalle_aviso(texto: str) -> str:
+    """Las líneas del gasto dentro del aviso (las viñetas); si no hay, el cuerpo sin el encabezado."""
+    lineas = texto.splitlines()
+    vinetas = [l for l in lineas if l.startswith("•")]
+    return "\n".join(vinetas) if vinetas else "\n".join(lineas[1:]).strip()
+
+
+async def cb_visto_bueno(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    usuario = await comun.usuario_de_boton(query)
+    if usuario is None:
+        return
+    _, accion, pagador_id = query.data.split(":")
+    pagador = finanzas.otro_usuario(usuario["id"])
+    if usuario["id"] == int(pagador_id):
+        nombre = primer_nombre(pagador) if pagador else "tu pareja"
+        await query.answer(f"Esto es para que {nombre} le dé el visto bueno 😉", show_alert=True)
+        return
+    if pagador is None or pagador["id"] != int(pagador_id):
+        await query.answer("Esto ya caducó 🤷", show_alert=True)
+        await query.edit_message_reply_markup(reply_markup=None)
+        return
+    yo, el_otro = escape(primer_nombre(usuario)), escape(primer_nombre(pagador))
+    if accion == "ok":
+        await query.answer("👍")
+        nota = f"👍 <i>{yo} le dio el OK</i>"
+    else:
+        await query.answer(f"Le aviso a {primer_nombre(pagador)} para que lo revise")
+        nota = f"🤔 <i>{yo} dice que no le calza: le avisé a {el_otro}</i>"
+        try:
+            await context.bot.send_message(
+                pagador["telegram_id"],
+                f"🤔 A <b>{yo}</b> no le calza este gasto compartido:\n\n{escape(detalle_aviso(query.message.text))}"
+                "\n\nConversen y, si hay que corregir, dime algo como <i>el gimnasio eran 35 mil</i>, "
+                "<i>era 40/60</i>, o usa /ultimos ✏️",
+                parse_mode="HTML")
+        except TelegramError:
+            log.warning("No pude avisarle a %s que no calza un gasto", pagador["nombre"])
+    filas = [fila for fila in query.message.reply_markup.inline_keyboard
+             if not any((b.callback_data or "").startswith("vb:") for b in fila)]
+    await query.edit_message_text(f"{query.message.text_html}\n\n{nota}", parse_mode="HTML",
+                                  reply_markup=InlineKeyboardMarkup(filas) if filas else None)
 
 
 async def _avisar_pagos(context, update: Update, usuario: dict, pareja: dict, pagos: list[dict]) -> None:
@@ -399,10 +458,12 @@ async def guardar_directo(update: Update, context: ContextTypes.DEFAULT_TYPE, us
         await update.effective_message.reply_text(problema)
         return None
     movimiento_id = comun.guardar_movimiento(mov, usuario, pareja, mensaje_original)
+    compartido = mov["porcentaje_pagador"] is not None and not mov["es_prueba"]
+    vb = fila_visto_bueno(usuario["id"]) if compartido and pareja and comun.es_grupo(update) else []
     await update.effective_message.reply_text(
         f"{encabezado}\n\n" + comun.describir_movimiento(mov, usuario, pareja), parse_mode="HTML",
-        reply_markup=teclado([boton("↩️ Deshacer", f"deshacer:{movimiento_id}")]))
-    if mov["porcentaje_pagador"] is not None and not mov["es_prueba"]:
+        reply_markup=teclado([boton("↩️ Deshacer", f"deshacer:{movimiento_id}")], vb))
+    if compartido:
         await _avisar_compartidos(context, update, usuario, [mov])
     return movimiento_id
 

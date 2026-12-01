@@ -64,6 +64,13 @@ def fijo_toca(fijo: dict, hoy: date) -> date | None:
     return objetivo if objetivo <= hoy and objetivo >= fijo["creado_dia"] else None
 
 
+def fijo_ya_paso_este_mes(dia_del_mes: int, hoy: date) -> date | None:
+    """Al crear un fijo: la fecha de este mes si ya llegó (hoy incluido), para ofrecer anotar la de este mes.
+    Los avisos automáticos solo proponen desde que el fijo existe, así que sin esto el mes en curso se perdería."""
+    este_mes = fecha_en_mes(hoy.year, hoy.month, dia_del_mes)
+    return este_mes if este_mes <= hoy else None
+
+
 def proximo_fijo(fijo: dict, hoy: date) -> date:
     objetivo = fecha_en_mes(hoy.year, hoy.month, fijo["dia_del_mes"])
     return objetivo if objetivo >= hoy else sumar_meses(hoy, 1, fijo["dia_del_mes"])
