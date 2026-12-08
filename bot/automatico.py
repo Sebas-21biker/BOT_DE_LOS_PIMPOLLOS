@@ -102,14 +102,14 @@ async def procesar_pago(app, usuario: dict, texto: str, origen: str = "atajo") -
                     log.info("Correo de %s sin movimiento, se ignora: %s", usuario["nombre"], texto[:80])
                     return
                 log.warning("Correo de %s parece un cargo pero no lo pude leer: %s", usuario["nombre"], texto[:80])
-                await app.bot.send_message(
-                    usuario["telegram_id"],
+                await comun.enviar_con_reintentos(
+                    app.bot, usuario["telegram_id"],
                     f"🏦 Me llegó un correo del banco que parece un cargo, pero no lo pude leer bien:\n"
                     f"<i>{_asunto(texto)}</i>\n\n¿Me lo anotas tú? (ej: <i>gasté 12.990 en Lider</i>) 🙏",
                     parse_mode="HTML")
                 return
-            await app.bot.send_message(
-                usuario["telegram_id"],
+            await comun.enviar_con_reintentos(
+                app.bot, usuario["telegram_id"],
                 f"📱 Me llegó un aviso de pago pero no lo caché:\n<i>{escape(texto)}</i>\n¿Me lo anotas tú? 🙏",
                 parse_mode="HTML")
             return

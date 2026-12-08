@@ -117,6 +117,8 @@ El saldo entre ambos NO se guarda: se calcula desde movimientos + repartos + liq
   (promos, claves, estados de cuenta) se ignora en silencio; transferencias con la pareja → pago_pareja.
   Pero si la IA falla o el paso 1 dijo movimiento y el paso 2 no logró los datos (`intencion_inicial`), se le
   avisa al usuario con el asunto para que lo anote él: un cargo nunca se pierde callado.
+  El endpoint responde 200 al tiro (el script marca el correo como enviado), así que la propuesta se manda con
+  `comun.enviar_con_reintentos` (5 s, 30 s, 2 min, 5 min): un corte de red con Telegram ya hizo perder correos.
   Antiduplicados: un correo con el mismo monto (±1 día) que un pago llegado por otro camino (Apple Pay o a
   mano) se descarta como "eco" (registrado en envios_programados con prefijo eco:).
 - Costo de la IA: cada llamada a Claude se registra en `uso_ia` (tokens, modelo, motivo) y /costo calcula

@@ -50,7 +50,7 @@ async def enviar_propuesta(bot, bot_data: dict, chat_id: int, dueno: int, usuari
     if datos["intencion"] == "movimientos":
         tipo, items = "movimientos", datos["movimientos"]
         if problema := comun.problema_movimientos(items, pareja):
-            await bot.send_message(chat_id, problema)
+            await comun.enviar_con_reintentos(bot, chat_id, problema)
             return
         cuerpo = "\n\n".join(comun.describir_movimiento({**m, "es_prueba": es_prueba}, usuario, pareja)
                              for m in items)
@@ -67,8 +67,8 @@ async def enviar_propuesta(bot, bot_data: dict, chat_id: int, dueno: int, usuari
     bot_data.setdefault("pendientes", {})[pid] = {
         "tipo": tipo, "items": items, "mensaje": mensaje_original, "crudo": datos["crudo"],
         "es_prueba": es_prueba, "dueno": dueno}
-    await bot.send_message(chat_id, f"{encabezado}\n\n{cuerpo}", parse_mode="HTML",
-                           reply_markup=_botones_propuesta(pid))
+    await comun.enviar_con_reintentos(bot, chat_id, f"{encabezado}\n\n{cuerpo}", parse_mode="HTML",
+                                      reply_markup=_botones_propuesta(pid))
 
 
 def tomar_para_corregir(context: ContextTypes.DEFAULT_TYPE) -> dict | None:
@@ -130,8 +130,11 @@ async def botones_propuesta(update: Update, context: ContextTypes.DEFAULT_TYPE) 
             [boton("↩️ Deshacer cuotas", "dcuotas:" + ",".join(map(str, planes)))] if planes else [])
         await query.edit_message_text(f"✅ ¡Listo, anotado!\n\n{cuerpo}", parse_mode="HTML",
                                       reply_markup=teclado(botones))
-        compartidos = [m for m in pendiente["items"] if m["porcentaje_pagador"] is not None and not m["es_prueba"]]
-        if compartidos:
+        compartidos = [m for m in pendiente["items"] if m["porcentaje_pagador"] is not None]
+        if compartidos and pendiente["es_prueba"]:
+            if not comun.es_grupo(update):
+                await query.message.reply_text("🧪 Era de prueba, así que no le avisé a tu pareja.")
+        elif compartidos:
             await _avisar_compartidos(context, update, usuario, compartidos)
     else:
         if pareja is None:

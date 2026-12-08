@@ -1,5 +1,6 @@
 """Utilidades compartidas por los módulos del bot."""
 
+import asyncio
 import logging
 import re
 from datetime import date, datetime
@@ -8,7 +9,7 @@ from html import escape
 
 from telegram import Bot, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatType
-from telegram.error import TelegramError
+from telegram.error import BadRequest, NetworkError, RetryAfter, TelegramError
 
 from core import cambio, compromisos, finanzas
 from core.finanzas import formatear_clp
@@ -21,6 +22,31 @@ DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "doming
 
 # "test" o "#prueba" en el mensaje -> movimiento de prueba (no cuenta en saldos ni resúmenes).
 RE_PRUEBA = re.compile(r"(?<!\w)(#?test|#prueba)(?!\w)", re.IGNORECASE)
+
+
+ESPERAS_REINTENTO = (5, 30, 120, 300)  # segundos entre intentos: cubre cortes de red de hasta ~7 min
+
+
+async def enviar_con_reintentos(bot: Bot, chat_id: int, texto: str, **kwargs):
+    """send_message que reintenta si falla la red (ConnectError, timeout, Telegram caído).
+
+    Para avisos que nadie está esperando (correos del banco, pagos automáticos): el script de Gmail ya recibió
+    "ok", así que si este envío falla el aviso se pierde para siempre. Un BadRequest (mensaje mal armado) no se
+    reintenta. Si el timeout fue al leer la respuesta, el mensaje puede llegar dos veces: es preferible a perderlo
+    (el segundo Confirmar dice "ya caducó")."""
+    for espera in (*ESPERAS_REINTENTO, None):
+        try:
+            return await bot.send_message(chat_id, texto, **kwargs)
+        except BadRequest:
+            raise
+        except (NetworkError, RetryAfter) as e:
+            if espera is None:
+                raise
+            if isinstance(e, RetryAfter):  # Telegram pide esperar (int o timedelta según la versión de PTB)
+                pedido = e.retry_after
+                espera = max(espera, int(pedido.total_seconds() if hasattr(pedido, "total_seconds") else pedido) + 1)
+            log.warning("Telegram no respondió (%s); reintento en %s s", e, espera)
+            await asyncio.sleep(espera)
 
 
 def es_prueba(texto: str) -> bool:
@@ -63,8 +89,16 @@ async def avisar_pareja(bot: Bot, update: Update, usuario: dict, texto: str) -> 
         return
     try:
         await bot.send_message(pareja["telegram_id"], texto, parse_mode="HTML")
-    except TelegramError:
-        log.warning("No pude avisarle a %s (¿no ha iniciado el bot?)", pareja["nombre"])
+    except TelegramError as e:
+        log.warning("No pude avisarle a %s: %s", pareja["nombre"], e)
+        # Que no falle callado: quien anotó se entera y puede contarle él.
+        try:
+            await bot.send_message(
+                update.effective_chat.id,
+                f"⚠️ No le pude avisar a {escape(primer_nombre(pareja))} por privado (Telegram dice: {escape(str(e))}). "
+                f"Pídele que abra el chat conmigo y me mande /start 🙏", parse_mode="HTML")
+        except TelegramError:
+            pass
 
 
 def formatear_fecha(fecha: date) -> str:
